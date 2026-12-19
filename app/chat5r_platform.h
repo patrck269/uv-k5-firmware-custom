@@ -17,12 +17,18 @@
 #include "driver/st7565.h"
 #include "driver/system.h"
 #include "driver/uart.h"
+#include "frequencies.h"
 #include "functions.h"
 #include "misc.h"
 #include "radio.h"
 #include "settings.h"
 #include "ui/helper.h"
 #include "ui/ui.h"
+
+/* BK4819 FFSK registers: TX FFSK1200/1800, RX FFSK1200/1800, RX gain 3, BW FFSK, enable;
+ * RX REG_59 = 4-byte sync only. 50/50 on air with these. */
+#define C5R_REG58 0x3F03u
+#define C5R_REG59_RX 0x0008u
 
 #define C5R_HOST_WRITE(s, n) UART_Send((s), (n))
 #define C5R_BEEP_MSG() AUDIO_PlayBeep(BEEP_880HZ_60MS_DOUBLE_BEEP)

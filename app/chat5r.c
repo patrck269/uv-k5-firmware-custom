@@ -85,7 +85,9 @@ void c5r_port_on_msg(const c5r_hdr_t *h, const char *text)
         gC5R_PeerSsid = h->src_ssid;
     }
     c5r_line_msg(h, text);
-    C5R_BEEP_MSG();
+#ifndef ENABLE_C5R_PROBE
+    C5R_BEEP_MSG();     /* probe builds stay quiet: test traffic is constant */
+#endif
     if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT && !FUNCTION_IsRx())
         gRequestDisplayScreen = DISPLAY_CHAT5R;
     if (gScreenToDisplay == DISPLAY_CHAT5R)
