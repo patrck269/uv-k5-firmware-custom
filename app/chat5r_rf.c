@@ -243,8 +243,14 @@ static bool tx_raw(const uint8_t *data, uint16_t len)
     W(0x5D, (uint16_t)((len - 1u) << 8));
     W(0x59, 0x8000u | REG59_TX);            /* clear TX FIFO */
     W(0x59, REG59_TX);
+    /* Load whole word pairs: after an odd number of words the BK4829 TX FIFO stays half a
+     * pair off and the next transmission starts with a stray word (F8 00, the REG_59 value).
+     * REG_5D still limits the transmission to len bytes. Reads data[len] when len is odd:
+     * callers' buffers have one byte of slack. */
     for (i = 0; i < len; i += 2)
-        W(0x5F, (uint16_t)(data[i] | ((i + 1u < len ? data[i + 1] : 0u) << 8)));
+        W(0x5F, (uint16_t)(data[i] | (data[i + 1] << 8)));
+    if (i & 2u)
+        W(0x5F, 0);
     W(0x02, 0);
     W(0x59, 0x0800u | REG59_TX);            /* start */
 
@@ -478,9 +484,9 @@ uint8_t c5r_port_line_cmd(const char *cmd, const char *args)
 #endif
 #ifdef ENABLE_C5R_PROBE
     if (!strcmp(cmd, "PTX")) {
-        static uint8_t buf[C5R_MAX_FRAME + 6];
+        static uint8_t buf[C5R_MAX_FRAME + 6 + 1];
         uint16_t n = 0;
-        while (args[0] && args[1] && n < sizeof buf) {
+        while (args[0] && args[1] && n < sizeof buf - 1u) {
             int8_t a = hexval(args[0]), b = hexval(args[1]);
             if (a < 0 || b < 0)
                 break;
