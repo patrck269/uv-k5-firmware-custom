@@ -25,6 +25,9 @@
 #endif
 #include "app/generic.h"
 #include "app/main.h"
+#ifdef ENABLE_CHAT5R
+    #include "app/chat5r.h"
+#endif
 #include "app/scanner.h"
 
 #ifdef ENABLE_SPECTRUM
@@ -706,6 +709,14 @@ static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
     }
 
     if (!bKeyPressed && !gDTMF_InputMode) { // menu key released
+#ifdef ENABLE_CHAT5R
+        if (gWasFKeyPressed) {  // F then MENU: messenger
+            gWasFKeyPressed = false;
+            gUpdateStatus   = true;
+            C5R_Open();
+            return;
+        }
+#endif
         const bool bFlag = !gInputBoxIndex;
         gInputBoxIndex   = 0;
 

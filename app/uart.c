@@ -23,6 +23,9 @@
     #include "app/fm.h"
 #endif
 #include "app/uart.h"
+#ifdef ENABLE_CHAT5R
+    #include "c5r.h"
+#endif
 #include "board.h"
 #include "bsp/dp32g030/dma.h"
 #include "bsp/dp32g030/gpio.h"
@@ -498,8 +501,12 @@ bool UART_IsCommandAvailable(void)
         if (gUART_WriteIndex == DmaLength)
             return false;
 
-        while (gUART_WriteIndex != DmaLength && UART_DMA_Buffer[gUART_WriteIndex] != 0xABU)
+        while (gUART_WriteIndex != DmaLength && UART_DMA_Buffer[gUART_WriteIndex] != 0xABU) {
+#ifdef ENABLE_CHAT5R
+            c5r_line_rx(UART_DMA_Buffer[gUART_WriteIndex]);   // Chat5R host line protocol
+#endif
             gUART_WriteIndex = DMA_INDEX(gUART_WriteIndex, 1);
+        }
 
         if (gUART_WriteIndex == DmaLength)
             return false;

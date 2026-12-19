@@ -36,6 +36,9 @@
 #include "radio.h"
 #include "settings.h"
 #include "ui/menu.h"
+#ifdef ENABLE_CHAT5R
+    #include "app/chat5r.h"
+#endif
 
 VFO_Info_t    *gTxVfo;
 VFO_Info_t    *gRxVfo;
@@ -864,6 +867,10 @@ void RADIO_SetupRegisters(bool switchToForeground)
     InterruptMask |= BK4819_REG_3F_DTMF_5TONE_FOUND;
 
     RADIO_SetupAGC(gRxVfo->Modulation == MODULATION_AM, false);
+
+#ifdef ENABLE_CHAT5R
+    InterruptMask |= C5R_RF_Arm();
+#endif
 
     // enable/disable BK4819 selected interrupts
     BK4819_WriteRegister(BK4819_REG_3F, InterruptMask);

@@ -26,6 +26,9 @@
 #endif
 #include "app/app.h"
 #include "app/chFrScanner.h"
+#ifdef ENABLE_CHAT5R
+    #include "app/chat5r.h"
+#endif
 #include "app/dtmf.h"
 #ifdef ENABLE_FLASHLIGHT
     #include "app/flashlight.h"
@@ -97,6 +100,10 @@ void (*ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld) 
 
 #ifdef ENABLE_AIRCOPY
     [DISPLAY_AIRCOPY] = &AIRCOPY_ProcessKeys,
+#endif
+
+#ifdef ENABLE_CHAT5R
+    [DISPLAY_CHAT5R] = &C5R_ProcessKeys,
 #endif
 };
 
@@ -786,6 +793,10 @@ static void CheckRadioInterrupts(void)
             BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
         }
 
+#ifdef ENABLE_CHAT5R
+        C5R_RF_OnInterrupt(interrupts.__raw);
+#endif
+
 #ifdef ENABLE_AIRCOPY
         if (interrupts.fskFifoAlmostFull &&
             gScreenToDisplay == DISPLAY_AIRCOPY &&
@@ -1073,6 +1084,9 @@ void APP_Update(void)
             || gScanStateDir != SCAN_OFF
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
+#ifdef ENABLE_CHAT5R
+            || true     // Chat5R receive needs the receiver awake
+#endif
 #ifdef ENABLE_FMRADIO
             || gFmRadioMode
 #endif
@@ -1376,6 +1390,10 @@ void APP_TimeSlice10ms(void)
 
     if (gCurrentFunction != FUNCTION_POWER_SAVE || !gRxIdleMode)
         CheckRadioInterrupts();
+
+#ifdef ENABLE_CHAT5R
+    C5R_Tick10ms();
+#endif
 
     if (gCurrentFunction == FUNCTION_TRANSMIT)
     {   // transmitting

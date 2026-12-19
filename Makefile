@@ -69,6 +69,13 @@ ENABLE_FEAT_F4HWN_GMRS_FRS_MURS	?= 0
 ENABLE_FEAT_F4HWN_CA            ?= 1
 ENABLE_FEAT_F4HWN_DEBUG         ?= 0
 
+# ---- CHAT5R (text messaging, see ../spec/PROTOCOL.md) ----
+ENABLE_CHAT5R                   ?= 0
+ENABLE_C5R_PROBE                ?= 0
+C5R_CALL                        ?= N0CALL
+C5R_SSID                        ?= 5
+CHAT5R_CORE                     ?= ../core
+
 # ---- DEBUGGING ----
 ENABLE_AM_FIX_SHOW_DATA         ?= 0
 ENABLE_AGC_SHOW_DATA            ?= 0
@@ -210,6 +217,10 @@ OBJS += ui/ui.o
 OBJS += ui/welcome.o
 OBJS += version.o
 OBJS += main.o
+ifeq ($(ENABLE_CHAT5R),1)
+	OBJS += app/chat5r.o app/chat5r_rf.o ui/chat5r.o
+	OBJS += $(patsubst %.c,%.o,$(wildcard $(CHAT5R_CORE)/c5r_*.c))
+endif
 
 ifeq ($(OS), Windows_NT) # windows
     TOP := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))
@@ -505,6 +516,13 @@ endif
 ifeq ($(ENABLE_EXTRA_UART_CMD),1)
 	CFLAGS  += -DENABLE_EXTRA_UART_CMD
 endif
+ifeq ($(ENABLE_CHAT5R),1)
+	CFLAGS  += -DENABLE_CHAT5R -DC5R_CALL=\"$(C5R_CALL)\" -DC5R_SSID=$(C5R_SSID)
+	CFLAGS  += -DC5R_PLATFORM=\"K5V1\" -DC5R_VERSION=\"0.1.0\"
+endif
+ifeq ($(ENABLE_C5R_PROBE),1)
+	CFLAGS  += -DENABLE_C5R_PROBE
+endif
 
 LDFLAGS =
 LDFLAGS += -z noexecstack -mcpu=cortex-m0 -nostartfiles -Wl,-T,firmware.ld -Wl,--gc-sections
@@ -522,6 +540,9 @@ INC =
 INC += -I $(TOP)
 INC += -I $(TOP)/external/CMSIS_5/CMSIS/Core/Include/
 INC += -I $(TOP)/external/CMSIS_5/Device/ARM/ARMCM0/Include
+ifeq ($(ENABLE_CHAT5R),1)
+INC += -I $(CHAT5R_CORE)
+endif
 
 LIBS =
 

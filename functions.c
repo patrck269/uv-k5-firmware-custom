@@ -39,6 +39,9 @@
 #include "settings.h"
 #include "ui/status.h"
 #include "ui/ui.h"
+#ifdef ENABLE_CHAT5R
+    #include "app/chat5r.h"
+#endif
 
 FUNCTION_Type_t gCurrentFunction;
 
@@ -149,6 +152,10 @@ void FUNCTION_PowerSave() {
 
 void FUNCTION_Transmit()
 {
+#ifdef ENABLE_CHAT5R
+    C5R_RF_Disarm();
+#endif
+
     // if DTMF is enabled when TX'ing, it changes the TX audio filtering !! .. 1of11
     BK4819_DisableDTMF();
 
