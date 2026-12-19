@@ -78,24 +78,34 @@ bool C5R_RF_Receiving(void)
     return rx_active;
 }
 
+#ifdef ENABLE_C5R_PROBE
+/* "!PRX <hex>": the first raw bytes after a sync, before any decoding */
+static void probe_print(uint16_t n)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    char line[8 + PROBE_BYTES * 2];
+    uint8_t i, k = 5;
+    if (probe_printed || !n)
+        return;
+    if (n > PROBE_BYTES)
+        n = PROBE_BYTES;
+    memcpy(line, "!PRX ", 5);
+    for (i = 0; i < n; i++) {
+        line[k++] = hx[rxbuf[i] >> 4];
+        line[k++] = hx[rxbuf[i] & 15];
+    }
+    line[k++] = '\r';
+    line[k++] = '\n';
+    C5R_HOST_WRITE(line, k);
+    probe_printed = true;
+}
+#endif
+
 static void rx_process(void)
 {
 #ifdef ENABLE_C5R_PROBE
-    if (!probe_printed && rxn >= PROBE_BYTES) {
-        static const char hx[] = "0123456789ABCDEF";
-        char line[8 + PROBE_BYTES * 2];
-        uint8_t i, k = 0;
-        memcpy(line, "!PRX ", 5);
-        k = 5;
-        for (i = 0; i < PROBE_BYTES; i++) {
-            line[k++] = hx[rxbuf[i] >> 4];
-            line[k++] = hx[rxbuf[i] & 15];
-        }
-        line[k++] = '\r';
-        line[k++] = '\n';
-        C5R_HOST_WRITE(line, k);
-        probe_printed = true;
-    }
+    if (rxn >= PROBE_BYTES)
+        probe_print(rxn);
 #endif
     if (!rxneed && rxn >= C5R_HDR_SPAN) {
         c5r_hdr_t h;
@@ -146,8 +156,12 @@ void C5R_RF_OnInterrupt(uint16_t irq)
 /* Called every 10 ms: abandon a reception that stopped delivering words. */
 void C5R_RF_Tick10ms(void)
 {
-    if (rx_active && (rx_idle_ms += 10) >= RX_IDLE_LIMIT_MS)
+    if (rx_active && (rx_idle_ms += 10) >= RX_IDLE_LIMIT_MS) {
+#ifdef ENABLE_C5R_PROBE
+        probe_print(rxn);
+#endif
         rx_restart();
+    }
 }
 
 /* Key the transmitter on the current VFO and send `len` bytes after sync.
