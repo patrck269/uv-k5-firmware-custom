@@ -39,7 +39,11 @@ static uint16_t tx_dev = C5R_TX_DEV;        /* "!REG 40 vvvv" changes it */
 #define reg58 C5R_REG58
 #define tx_dev C5R_TX_DEV
 #endif
-static uint8_t rxbuf[C5R_MAX_FRAME];
+/* The chip syncs on 1A CF (REG_59 bit 3 clear on RX); FC 1D arrives as the first two data
+ * bytes and is checked here with up to 2 bit errors (spec section 1). */
+#define SYNC_TAIL 0xFC1Du
+#define RX_OFS 2u
+static uint8_t rxbuf[RX_OFS + C5R_MAX_FRAME + 6];
 static uint16_t rxn, rxneed, rx_idle_ms;
 static bool armed, rx_active, muted;
 #ifdef ENABLE_C5R_PROBE
@@ -49,7 +53,7 @@ static bool probe_printed;
 static void fsk_common(void)
 {
     W(0x70, 0x00E0);            /* TONE2 enabled, gain 96 (FSK) */
-    W(0x72, 0x3065);            /* FFSK 1200 baud */
+    W(0x72, 0x3065);            /* FFSK 1200 baud: 1200.0 on both chips (SDR-measured) */
     W(0x58, reg58);
     W(0x5A, 0x1ACF);            /* sync 1A CF FC 1D */
     W(0x5B, 0xFC1D);
@@ -76,7 +80,7 @@ static void rx_restart(void)
 uint16_t C5R_RF_Arm(void)
 {
     fsk_common();
-    W(0x5D, (uint16_t)((C5R_MAX_FRAME - 1u) << 8));
+    W(0x5D, (uint16_t)((RX_OFS + C5R_MAX_FRAME + 6u - 1u) << 8));
     armed = true;
     rx_restart();
     return IRQ_RX_SYNC | IRQ_ALMOST_FULL | IRQ_RX_FINISHED | IRQ_TX_FINISHED;
@@ -126,22 +130,27 @@ static void rx_process(void)
     if (rxn >= PROBE_BYTES)
         probe_print(rxn);
 #endif
-    if (!rxneed && rxn >= C5R_HDR_SPAN) {
+    if (!rxneed && rxn >= RX_OFS + C5R_HDR_SPAN) {
         c5r_hdr_t h;
-        uint8_t hb[12];
-        if (c5r_parse_header(rxbuf, &h, hb)) {
+        uint8_t hb[12], errs = 0;
+        uint16_t x = (uint16_t)(((rxbuf[0] << 8) | rxbuf[1]) ^ SYNC_TAIL);
+        while (x) {
+            x &= (uint16_t)(x - 1u);
+            errs++;
+        }
+        if (errs > 2 || c5r_parse_header(rxbuf + RX_OFS, &h, hb)) {
             rx_restart();
             return;
         }
-        rxneed = c5r_frame_len(h.len);
+        rxneed = (uint16_t)(RX_OFS + c5r_frame_len(h.len));
     }
     if (rxneed && rxn >= rxneed) {
-        uint16_t n = rxneed;
+        uint16_t n = (uint16_t)(rxneed - RX_OFS);
 #ifdef ENABLE_C5R_STATS
         st_frames++;
 #endif
         rx_restart();
-        c5r_link_on_frame(rxbuf, n);
+        c5r_link_on_frame(rxbuf + RX_OFS, n);
     }
 }
 
@@ -213,7 +222,7 @@ static bool tx_raw(const uint8_t *data, uint16_t len)
 {
     uint16_t i, timeout, css, dev, filt;
 
-    if (gCurrentFunction == FUNCTION_TRANSMIT || len == 0 || len > C5R_MAX_FRAME)
+    if (gCurrentFunction == FUNCTION_TRANSMIT || len == 0 || len > C5R_MAX_FRAME + 6u)
         return false;
     RADIO_PrepareTX();
     if (gCurrentFunction != FUNCTION_TRANSMIT)
@@ -469,7 +478,7 @@ uint8_t c5r_port_line_cmd(const char *cmd, const char *args)
 #endif
 #ifdef ENABLE_C5R_PROBE
     if (!strcmp(cmd, "PTX")) {
-        static uint8_t buf[C5R_MAX_FRAME];
+        static uint8_t buf[C5R_MAX_FRAME + 6];
         uint16_t n = 0;
         while (args[0] && args[1] && n < sizeof buf) {
             int8_t a = hexval(args[0]), b = hexval(args[1]);
