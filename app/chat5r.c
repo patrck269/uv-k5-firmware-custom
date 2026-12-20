@@ -173,6 +173,7 @@ static void type_key(uint8_t k)
         tap = 0;
     }
     if (gC5R_InputLen >= C5R_MAX_TEXT) {
+        last_key = 0xFF;                 /* nothing typed: a hold must not replace the last char */
         C5R_BEEP_ERR();
         return;
     }
@@ -201,6 +202,16 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         if (!bKeyPressed)
             return;
         switch (Key) {
+        case KEY_0 ... KEY_9:           /* hold: the digit itself, in any mode */
+            if (Key - KEY_0 != last_key || !gC5R_InputLen)
+                return;
+            {
+                const char *set = MULTITAP[Key - KEY_0];
+                gC5R_Input[gC5R_InputLen - 1] = set[strlen(set) - 1];
+            }
+            last_key = 0xFF;            /* next press of this key starts a new character */
+            gC5R_Pending = 0;
+            break;
         case KEY_F:                     /* hold: clear the whole line */
             gC5R_InputLen = 0;
             gC5R_Input[0] = 0;
