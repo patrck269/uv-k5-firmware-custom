@@ -72,6 +72,7 @@ ENABLE_FEAT_F4HWN_DEBUG         ?= 0
 # ---- CHAT5R (text messaging, see ../spec/PROTOCOL.md) ----
 ENABLE_CHAT5R                   ?= 0
 ENABLE_C5R_PROBE                ?= 0
+C5R_NO_HUFF_ENC                 ?= 0
 C5R_CALL                        ?= N0CALL
 C5R_SSID                        ?= 5
 CHAT5R_CORE                     ?= ../core
@@ -519,6 +520,9 @@ endif
 ifeq ($(ENABLE_CHAT5R),1)
 	CFLAGS  += -DENABLE_CHAT5R -DC5R_CALL=\"$(C5R_CALL)\" -DC5R_SSID=$(C5R_SSID)
 	CFLAGS  += -DC5R_PLATFORM=\"K5V1\" -DC5R_VERSION=\"0.1.0\"
+endif
+ifeq ($(C5R_NO_HUFF_ENC),1)
+	CFLAGS  += -DC5R_NO_HUFF_ENC
 endif
 ifeq ($(ENABLE_C5R_PROBE),1)
 	CFLAGS  += -DENABLE_C5R_PROBE
