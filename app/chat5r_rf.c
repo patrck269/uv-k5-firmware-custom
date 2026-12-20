@@ -132,7 +132,7 @@ static void rx_process(void)
 #endif
     if (!rxneed && rxn >= RX_OFS + C5R_HDR_SPAN) {
         c5r_hdr_t h;
-        uint8_t hb[12], errs = 0;
+        uint8_t hb[C5R_HDR_BYTES], errs = 0;
         uint16_t x = (uint16_t)(((rxbuf[0] << 8) | rxbuf[1]) ^ SYNC_TAIL);
         while (x) {
             x &= (uint16_t)(x - 1u);

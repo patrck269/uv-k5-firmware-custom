@@ -22,7 +22,7 @@ uint8_t gC5R_InputLen;
 uint8_t gC5R_Mode;
 uint8_t gC5R_Scroll;
 uint8_t gC5R_UiStatus;
-uint32_t gC5R_PeerCall;
+c5r_call_t gC5R_PeerCall;
 uint8_t gC5R_PeerSsid;
 char gC5R_Pending;
 
@@ -37,11 +37,13 @@ static const char *const MULTITAP[10] = {
 
 static void init(void)
 {
+    c5r_call_t me;
     inited = true;
-    c5r_link_init(c5r_call_enc(C5R_CALL, 0), C5R_SSID);
+    c5r_call_enc(C5R_CALL, &me);
+    c5r_link_init(me, C5R_SSID);
 }
 
-static C5R_Msg_t *inbox_add(uint32_t call, uint8_t ssid, uint8_t dir, uint8_t id, const char *text)
+static C5R_Msg_t *inbox_add(c5r_call_t call, uint8_t ssid, uint8_t dir, uint8_t id, const char *text)
 {
     C5R_Msg_t *m;
     if (gC5R_InboxCount < C5R_INBOX) {
@@ -96,7 +98,7 @@ void C5R_Tick10ms(void)
 
 void c5r_port_on_msg(const c5r_hdr_t *h, const char *text)
 {
-    const bool cq = h->dst == C5R_CALL_CQ;
+    const bool cq = c5r_call_eq(h->dst, C5R_CALL_CQ);
     inbox_add(h->src, h->src_ssid, C5R_DIR_IN, h->id, text);
     if (!cq) {                          /* reply goes to whoever wrote to us */
         gC5R_PeerCall = h->src;
@@ -112,7 +114,7 @@ void c5r_port_on_msg(const c5r_hdr_t *h, const char *text)
         show_pending = true;
 }
 
-void c5r_port_on_status(uint8_t st, uint8_t id, uint32_t call, uint8_t ssid)
+void c5r_port_on_status(uint8_t st, uint8_t id, c5r_call_t call, uint8_t ssid)
 {
     gC5R_UiStatus = st == C5R_ST_ACK || st == C5R_ST_PONG ? C5R_UI_ACK
                   : st == C5R_ST_SENT ? C5R_UI_SENT
@@ -142,7 +144,7 @@ void c5r_port_config_changed(void)
 static void send_input(void)
 {
     int r;
-    uint32_t dst = gC5R_PeerCall ? gC5R_PeerCall : C5R_CALL_CQ;
+    c5r_call_t dst = gC5R_PeerCall.hi ? gC5R_PeerCall : C5R_CALL_CQ;
     if (!gC5R_InputLen) {
         C5R_BEEP_ERR();
         return;
@@ -163,27 +165,29 @@ static void send_input(void)
 /* hold *: ping the current conversation; CQ asks every station on the channel to answer */
 static void send_ping(void)
 {
-    const uint32_t dst = gC5R_PeerCall ? gC5R_PeerCall : C5R_CALL_CQ;
+    const c5r_call_t dst = gC5R_PeerCall.hi ? gC5R_PeerCall : C5R_CALL_CQ;
     const int r = c5r_link_ping(dst, gC5R_PeerSsid);
     if (r < 0) {
         gC5R_UiStatus = C5R_UI_FAIL;
         C5R_BEEP_ERR();
         return;
     }
-    inbox_add(dst, gC5R_PeerCall ? gC5R_PeerSsid : 0, C5R_DIR_OUT, (uint8_t)r, "(ping)");
+    inbox_add(dst, gC5R_PeerCall.hi ? gC5R_PeerSsid : 0, C5R_DIR_OUT, (uint8_t)r, "(ping)");
     gC5R_UiStatus = C5R_UI_SENDING;
 }
 
 /* hold MENU: the typed line ("CALL-ssid" or "CQ") becomes the destination */
 static void set_peer_from_input(void)
 {
-    uint32_t call;
+    c5r_call_t call;
     uint8_t ssid, used;
     if (c5r_addr_parse(gC5R_Input, &call, &ssid, &used) || gC5R_Input[used]) {
         C5R_BEEP_ERR();
         return;
     }
-    gC5R_PeerCall = call == C5R_CALL_CQ ? 0 : call;
+    if (c5r_call_eq(call, C5R_CALL_CQ))
+        call.hi = 0;
+    gC5R_PeerCall = call;
     gC5R_PeerSsid = ssid;
     gC5R_InputLen = 0;
     gC5R_Input[0] = 0;
@@ -251,7 +255,7 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             last_key = 0xFF;
             break;
         case KEY_EXIT:                  /* hold: back to CQ */
-            gC5R_PeerCall = 0;
+            gC5R_PeerCall.hi = 0;
             break;
         case KEY_MENU:                  /* hold: typed callsign becomes the destination */
             set_peer_from_input();

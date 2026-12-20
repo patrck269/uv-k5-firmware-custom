@@ -17,7 +17,7 @@ static uint8_t compose(const C5R_Msg_t *m, char *out)
     uint8_t n = 0;
     if (m->dir == C5R_DIR_OUT)
         out[n++] = '>';
-    if (m->call == C5R_CALL_CQ) {
+    if (c5r_call_eq(m->call, C5R_CALL_CQ)) {
         out[n++] = 'C';
         out[n++] = 'Q';
     } else {
@@ -31,7 +31,7 @@ static uint8_t compose(const C5R_Msg_t *m, char *out)
 void UI_DisplayChat5R(void)
 {
     char line[COLS + 2];
-    char full[10 + 101 + 2];
+    char full[1 + C5R_ADDR_MAX + 1 + 101];   /* ">NAME-ssid:" + text */
     uint8_t i, n, total = 0, first, row = 0, r;
 
     memset(gFrameBuffer, 0, sizeof(gFrameBuffer));
@@ -39,7 +39,7 @@ void UI_DisplayChat5R(void)
     /* header: own address > peer, status */
     n = c5r_addr_fmt(c5r_my_call, c5r_my_ssid, line);
     line[n++] = '>';
-    if (gC5R_PeerCall) {
+    if (gC5R_PeerCall.hi) {
         n = (uint8_t)(n + c5r_addr_fmt(gC5R_PeerCall, gC5R_PeerSsid, line + n));
     } else {
         line[n++] = 'C';
