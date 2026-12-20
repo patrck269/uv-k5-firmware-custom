@@ -118,6 +118,8 @@ void c5r_port_on_status(uint8_t st, uint8_t id, uint32_t call, uint8_t ssid)
                   : st == C5R_ST_SENT ? C5R_UI_SENT
                   : st == C5R_ST_FAIL_BUSY ? C5R_UI_BUSY : C5R_UI_FAIL;
     c5r_line_status(st, id, call, ssid);
+    if (st == C5R_ST_PONG)              /* one line per answer, so a CQ ping lists everyone */
+        inbox_add(call, ssid, C5R_DIR_IN, id, "(pong)");
     if (gC5R_UiStatus >= C5R_UI_FAIL)
         C5R_BEEP_ERR();
     if (gScreenToDisplay == DISPLAY_CHAT5R)
@@ -156,6 +158,20 @@ static void send_input(void)
     gC5R_InputLen = 0;
     gC5R_Input[0] = 0;
     last_key = 0xFF;
+}
+
+/* hold *: ping the current conversation; CQ asks every station on the channel to answer */
+static void send_ping(void)
+{
+    const uint32_t dst = gC5R_PeerCall ? gC5R_PeerCall : C5R_CALL_CQ;
+    const int r = c5r_link_ping(dst, gC5R_PeerSsid);
+    if (r < 0) {
+        gC5R_UiStatus = C5R_UI_FAIL;
+        C5R_BEEP_ERR();
+        return;
+    }
+    inbox_add(dst, gC5R_PeerCall ? gC5R_PeerSsid : 0, C5R_DIR_OUT, (uint8_t)r, "(ping)");
+    gC5R_UiStatus = C5R_UI_SENDING;
 }
 
 /* hold MENU: the typed line ("CALL-ssid" or "CQ") becomes the destination */
@@ -240,6 +256,9 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         case KEY_MENU:                  /* hold: typed callsign becomes the destination */
             set_peer_from_input();
             break;
+        case KEY_STAR:                  /* hold: ping the current conversation */
+            send_ping();
+            break;
         case KEY_UP:
             gC5R_Scroll++;
             break;
@@ -260,16 +279,17 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             send_input();
             gUpdateDisplay = true;
         }
+        if (Key == KEY_STAR) {          /* short release switches mode; a hold pings */
+            gC5R_Mode = (uint8_t)((gC5R_Mode + 1) % 3);
+            last_key = 0xFF;
+            gUpdateDisplay = true;
+        }
         return;
     }
 
     switch (Key) {
     case KEY_0 ... KEY_9:
         type_key((uint8_t)(Key - KEY_0));
-        break;
-    case KEY_STAR:
-        gC5R_Mode = (uint8_t)((gC5R_Mode + 1) % 3);
-        last_key = 0xFF;
         break;
     case KEY_F:
         if (gC5R_InputLen)
@@ -283,7 +303,8 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         if (gC5R_Scroll)
             gC5R_Scroll--;
         break;
-    case KEY_MENU:                      /* acts on release or hold, see above */
+    case KEY_STAR:                      /* act on release or hold, see above */
+    case KEY_MENU:
     case KEY_EXIT:
         return;
     default:
