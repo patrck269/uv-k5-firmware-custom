@@ -158,6 +158,23 @@ static void send_input(void)
     last_key = 0xFF;
 }
 
+/* hold MENU: the typed line ("CALL-ssid" or "CQ") becomes the destination */
+static void set_peer_from_input(void)
+{
+    uint32_t call;
+    uint8_t ssid, used;
+    if (c5r_addr_parse(gC5R_Input, &call, &ssid, &used) || gC5R_Input[used]) {
+        C5R_BEEP_ERR();
+        return;
+    }
+    gC5R_PeerCall = call == C5R_CALL_CQ ? 0 : call;
+    gC5R_PeerSsid = ssid;
+    gC5R_InputLen = 0;
+    gC5R_Input[0] = 0;
+    last_key = 0xFF;
+    gC5R_Pending = 0;
+}
+
 static void type_key(uint8_t k)
 {
     const char *set = MULTITAP[k];
@@ -220,6 +237,9 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         case KEY_EXIT:                  /* hold: back to CQ */
             gC5R_PeerCall = 0;
             break;
+        case KEY_MENU:                  /* hold: typed callsign becomes the destination */
+            set_peer_from_input();
+            break;
         case KEY_UP:
             gC5R_Scroll++;
             break;
@@ -236,6 +256,10 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     if (!bKeyPressed) {
         if (Key == KEY_EXIT)
             gRequestDisplayScreen = DISPLAY_MAIN;
+        if (Key == KEY_MENU) {          /* short release sends; a hold sets the destination */
+            send_input();
+            gUpdateDisplay = true;
+        }
         return;
     }
 
@@ -252,9 +276,6 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             gC5R_Input[--gC5R_InputLen] = 0;
         last_key = 0xFF;
         break;
-    case KEY_MENU:
-        send_input();
-        break;
     case KEY_UP:
         gC5R_Scroll++;                  /* clamped by the screen */
         break;
@@ -262,6 +283,7 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         if (gC5R_Scroll)
             gC5R_Scroll--;
         break;
+    case KEY_MENU:                      /* acts on release or hold, see above */
     case KEY_EXIT:
         return;
     default:
