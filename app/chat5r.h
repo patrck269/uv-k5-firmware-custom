@@ -45,6 +45,7 @@ extern uint8_t gC5R_Scroll;            /* rows scrolled back from the newest */
 extern uint8_t gC5R_UiStatus;
 extern uint32_t gC5R_PeerCall;         /* 0 = CQ */
 extern uint8_t gC5R_PeerSsid;
+extern char gC5R_Pending;              /* letter still cycling on multi-tap, shown large; 0 = none */
 
 #endif
 #endif

@@ -24,8 +24,9 @@ uint8_t gC5R_Scroll;
 uint8_t gC5R_UiStatus;
 uint32_t gC5R_PeerCall;
 uint8_t gC5R_PeerSsid;
+char gC5R_Pending;
 
-static bool inited;
+static bool inited, show_pending;
 static uint8_t last_key = 0xFF, tap;
 static uint16_t tap_ms;
 
@@ -70,6 +71,23 @@ void C5R_Tick10ms(void)
         init();
     if (tap_ms < MULTITAP_MS)
         tap_ms += 10;
+    if (gC5R_Pending && (tap_ms >= MULTITAP_MS || last_key == 0xFF)) {
+        gC5R_Pending = 0;               /* letter accepted: drop the large preview */
+        if (gScreenToDisplay == DISPLAY_CHAT5R)
+            gUpdateDisplay = true;
+    }
+    /* A new message opens the chat screen once the radio is idle on the main screen: the
+     * frame completes while the sender's carrier is still up, so it can't switch right away.
+     * In a menu it waits until the user is back on the main screen. */
+    if (show_pending) {
+        if (gScreenToDisplay == DISPLAY_CHAT5R)
+            show_pending = false;
+        else if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT &&
+                 !FUNCTION_IsRx()) {
+            GUI_SelectNextDisplay(DISPLAY_CHAT5R);  /* gRequestDisplayScreen is only acted on after a key */
+            show_pending = false;
+        }
+    }
     C5R_RF_Tick10ms();
     c5r_link_tick(10);
 }
@@ -88,10 +106,10 @@ void c5r_port_on_msg(const c5r_hdr_t *h, const char *text)
 #ifndef ENABLE_C5R_PROBE
     C5R_BEEP_MSG();     /* probe builds stay quiet: test traffic is constant */
 #endif
-    if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT && !FUNCTION_IsRx())
-        gRequestDisplayScreen = DISPLAY_CHAT5R;
     if (gScreenToDisplay == DISPLAY_CHAT5R)
         gUpdateDisplay = true;
+    else
+        show_pending = true;
 }
 
 void c5r_port_on_status(uint8_t st, uint8_t id, uint32_t call, uint8_t ssid)
@@ -165,6 +183,8 @@ static void type_key(uint8_t k)
     gC5R_Input[gC5R_InputLen] = 0;
     last_key = k;
     tap_ms = 0;
+    /* the 3x5 font barely tells M from N (one pixel), so show the cycling letter large */
+    gC5R_Pending = gC5R_Mode == 2 ? 0 : c;
 }
 
 void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
@@ -173,17 +193,38 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         GENERIC_Key_PTT(bKeyPressed);
         return;
     }
-    if (bKeyPressed)                    /* act on release, like the messenger this is based on */
-        return;
-
-    if (bKeyHeld) {                     /* released after a long press */
-        if (Key == KEY_F) {
+    /* Keys act on press, like a phone keypad: acting on release made every tap wait for the
+     * finger to come up. Long press (400 ms, then repeats for UP/DOWN) arrives as pressed+held;
+     * the release that follows it is ignored. EXIT acts on a short release so a long press
+     * can mean something else. */
+    if (bKeyHeld) {
+        if (!bKeyPressed)
+            return;
+        switch (Key) {
+        case KEY_F:                     /* hold: clear the whole line */
             gC5R_InputLen = 0;
             gC5R_Input[0] = 0;
-        } else if (Key == KEY_EXIT) {
-            gC5R_PeerCall = 0;          /* back to CQ */
+            last_key = 0xFF;
+            break;
+        case KEY_EXIT:                  /* hold: back to CQ */
+            gC5R_PeerCall = 0;
+            break;
+        case KEY_UP:
+            gC5R_Scroll++;
+            break;
+        case KEY_DOWN:
+            if (gC5R_Scroll)
+                gC5R_Scroll--;
+            break;
+        default:
+            return;
         }
         gUpdateDisplay = true;
+        return;
+    }
+    if (!bKeyPressed) {
+        if (Key == KEY_EXIT)
+            gRequestDisplayScreen = DISPLAY_MAIN;
         return;
     }
 
@@ -211,7 +252,6 @@ void C5R_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             gC5R_Scroll--;
         break;
     case KEY_EXIT:
-        gRequestDisplayScreen = DISPLAY_MAIN;
         return;
     default:
         C5R_BEEP_ERR();

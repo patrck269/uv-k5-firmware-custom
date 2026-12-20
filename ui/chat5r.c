@@ -70,16 +70,22 @@ void UI_DisplayChat5R(void)
         }
     }
 
-    /* input: mode, then the tail of the text and a cursor */
+    /* input: mode, then the tail of the text and a cursor (30 columns), and at the right end
+     * the letter still cycling on multi-tap in the 8-pixel font */
     UI_DrawLineBuffer(gFrameBuffer, 0, 45, 127, 45, true);
     line[0] = gC5R_Mode == 0 ? 'A' : gC5R_Mode == 1 ? 'a' : '1';
     line[1] = '>';
-    n = gC5R_InputLen > COLS - 3 ? (uint8_t)(gC5R_InputLen - (COLS - 3)) : 0;
+    n = gC5R_InputLen > COLS - 5 ? (uint8_t)(gC5R_InputLen - (COLS - 5)) : 0;
     strcpy(line + 2, gC5R_Input + n);
     i = (uint8_t)strlen(line);
     line[i++] = '_';
     line[i] = 0;
     GUI_DisplaySmallest(line, 0, 48, false, true);
+    if (gC5R_Pending) {
+        line[0] = gC5R_Pending;
+        line[1] = 0;
+        UI_PrintStringSmallNormal(line, 121, 0, 6);
+    }
 
     ST7565_BlitFullScreen();
 }
