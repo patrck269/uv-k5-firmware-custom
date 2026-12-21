@@ -44,6 +44,14 @@
 
 static volatile uint32_t gGlobalSysTickCounter;
 
+#ifdef ENABLE_CHAT5R
+/* Free-running 10 ms SysTick counter: the Chat5R shared clock counts from it. */
+uint32_t SCHEDULER_GetTick10ms(void)
+{
+    return gGlobalSysTickCounter;
+}
+#endif
+
 void SystickHandler(void);
 
 // we come here every 10ms

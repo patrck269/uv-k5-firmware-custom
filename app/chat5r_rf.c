@@ -43,8 +43,32 @@ static uint16_t tx_dev = C5R_TX_DEV;        /* "!REG 40 vvvv" changes it */
  * bytes and is checked here with up to 2 bit errors (spec section 1). */
 #define SYNC_TAIL 0xFC1Du
 #define RX_OFS 2u
+/* Shared clock (spec 4.1), measured on air: spec/phy-measurements.md.
+ * RX: chip interrupts are polled every 10 ms. The sync interrupt (after 1A CF) and then one
+ * FIFO-almost-full every 8 bytes (exactly 160/3 ms apart on the sender's clock) each bound
+ * the sync instant to (previous poll, this poll] minus k x 160/3 ms; intersecting them
+ * narrows it to about 3 ms (a vernier: 160/3 is not a multiple of 10). Reference instant =
+ * that sync instant + C5R_RX_REF_MS.
+ * TX: from the FIFO load below to the reference instant = C5R_PRE_SYNC_MS + C5R_TX_LAT_MS. */
+#ifndef C5R_RX_REF_MS
+#define C5R_RX_REF_MS 13
+#endif
+#ifndef C5R_TX_LAT_MS
+#define C5R_TX_LAT_MS 9
+#endif
 static uint8_t rxbuf[RX_OFS + C5R_MAX_FRAME + 6];
 static uint16_t rxn, rxneed, rx_idle_ms;
+static uint32_t rx_base, last_poll;     /* poll that saw the sync; the poll before this one */
+static int32_t rx_lo, rx_hi;            /* sync instant - rx_base, in 1/3 ms */
+static uint8_t rx_k;                    /* almost-full events since the sync */
+/* Repeater mode (spec 4.2): busy = received audio in the last 1 s, not carrier. REG_6F<6:0>
+ * falls with received audio level (measured: silent carrier 56-76, tones and voice 8-20, no
+ * carrier 16-22 behind a closed squelch), so audio = squelch open (REG_0C bit 1) and REG_6F
+ * below AF_QUIET. The hold bridges the gaps in CW IDs and speech (measured: a 12 wpm ID
+ * reads clear between letters). */
+#define AF_QUIET 40
+#define AF_HOLD 100                     /* 10 ms ticks: 1 s */
+static uint8_t af_hold;                 /* 10 ms ticks of audio activity left */
 static bool armed, rx_active, muted;
 #ifdef ENABLE_C5R_PROBE
 static bool probe_printed;
@@ -79,6 +103,10 @@ static void rx_restart(void)
 
 uint16_t C5R_RF_Arm(void)
 {
+    /* repeater mode when the channel transmits on another frequency (spec 4.2) */
+    c5r_rpt_auto = 1;
+    if (c5r_rpt != (gTxVfo->pTX->Frequency != gTxVfo->pRX->Frequency))
+        c5r_link_set_rpt(!c5r_rpt);
     fsk_common();
     W(0x5D, (uint16_t)((RX_OFS + C5R_MAX_FRAME + 6u - 1u) << 8));
     armed = true;
@@ -150,15 +178,22 @@ static void rx_process(void)
         st_frames++;
 #endif
         rx_restart();
+        /* middle of the interval; unsigned division only (Cortex-M0 size) */
+        c5r_rx_ref_ms = rx_base + (uint32_t)(rx_lo + rx_hi + 60000) / 6u - 10000u + C5R_RX_REF_MS;
         c5r_link_on_frame(rxbuf + RX_OFS, n);
     }
 }
 
 void C5R_RF_OnInterrupt(uint16_t irq)
 {
+    const uint32_t now = c5r_port_ms();
     if (!armed)
         return;
     if (irq & IRQ_RX_SYNC) {
+        rx_base = now;
+        rx_lo = (int32_t)(last_poll - now) * 3;
+        rx_hi = 0;
+        rx_k = 0;
 #ifdef ENABLE_C5R_STATS
         st_sync++;
 #endif
@@ -179,6 +214,12 @@ void C5R_RF_OnInterrupt(uint16_t irq)
 #endif
     if ((irq & IRQ_ALMOST_FULL) && rx_active) {
         uint8_t i;
+        const int32_t k = ++rx_k * 160;
+        const int32_t lo = (int32_t)(last_poll - rx_base) * 3 - k, hi = (int32_t)(now - rx_base) * 3 - k;
+        if (lo > rx_lo)
+            rx_lo = lo;
+        if (hi < rx_hi)
+            rx_hi = hi;
         for (i = 0; i < 4; i++) {
             const uint16_t w = R(0x5F);
             if (rxn + 2u <= sizeof(rxbuf)) {
@@ -197,6 +238,11 @@ void C5R_RF_OnInterrupt(uint16_t irq)
 void C5R_RF_Tick10ms(void)
 {
     static uint8_t check;
+    last_poll = c5r_port_ms();      /* runs right after the interrupt poll of this time slice */
+    if ((R(0x0C) & 2u) && (R(0x6F) & 0x7Fu) < AF_QUIET)
+        af_hold = AF_HOLD;
+    else if (af_hold)
+        af_hold--;
     if (armed && !rx_active && ++check >= 10) {
         const uint16_t want = IRQ_RX_SYNC | IRQ_ALMOST_FULL | IRQ_RX_FINISHED | IRQ_TX_FINISHED;
         check = 0;
@@ -216,11 +262,14 @@ void C5R_RF_Tick10ms(void)
     }
 }
 
+static char *put_u32(char *p, uint32_t v);
+
 /* Key the transmitter on the current VFO and send `len` bytes after sync.
  * Returns false when TX is not allowed (TX lock, battery, busy RX lock, ...). */
 static bool tx_raw(const uint8_t *data, uint16_t len)
 {
     uint16_t i, timeout, css, dev, filt;
+    uint32_t ref;
 
     if (gCurrentFunction == FUNCTION_TRANSMIT || len == 0 || len > C5R_MAX_FRAME + 6u)
         return false;
@@ -230,7 +279,8 @@ static bool tx_raw(const uint8_t *data, uint16_t len)
 
     W(0x30, R(0x30) & ~(1u << 2));          /* mic ADC off: data only */
     css = R(0x51);
-    W(0x51, 0);                             /* no CTCSS/DCS during data */
+    if (!c5r_rpt)
+        W(0x51, 0);                         /* no CTCSS/DCS during data, except to open a repeater */
     dev = R(0x40);
     W(0x40, (dev & 0xF000u) | tx_dev);
     filt = R(0x2B);
@@ -243,6 +293,9 @@ static bool tx_raw(const uint8_t *data, uint16_t len)
     W(0x5D, (uint16_t)((len - 1u) << 8));
     W(0x59, 0x8000u | REG59_TX);            /* clear TX FIFO */
     W(0x59, REG59_TX);
+    /* a TIME frame gets its timestamp now: the rest up to the sync end is fixed */
+    ref = c5r_port_ms() + C5R_PRE_SYNC_MS + C5R_TX_LAT_MS;
+    c5r_link_tx_stamp(ref);
     /* Load whole word pairs: after an odd number of words the BK4829 TX FIFO stays half a
      * pair off and the next transmission starts with a stray word (F8 00, the REG_59 value).
      * REG_5D still limits the transmission to len bytes. Reads data[len] when len is odd:
@@ -276,6 +329,17 @@ static bool tx_raw(const uint8_t *data, uint16_t len)
     FUNCTION_Select(FUNCTION_FOREGROUND);
     gUpdateStatus = true;
     gUpdateDisplay = true;
+#ifdef ENABLE_C5R_PROBE
+    {   /* "!TXREF <shared ms>": this transmission's end of sync, for clock calibration */
+        char line[24] = "!TXREF ";
+        char *p = put_u32(line + 7, c5r_clock_at(ref));
+        *p++ = '\r';
+        *p++ = '\n';
+        C5R_HOST_WRITE(line, (uint16_t)(p - line));
+    }
+#else
+    (void)ref;
+#endif
     return true;
 }
 
@@ -288,7 +352,19 @@ void c5r_port_tx(const uint8_t *frame, uint16_t len)
 
 uint8_t c5r_port_channel_busy(void)
 {
-    return g_SquelchLost || rx_active || gCurrentFunction == FUNCTION_TRANSMIT;
+    /* via a repeater, its silent hang carrier counts as clear (spec 4.2) */
+    return (c5r_rpt ? af_hold != 0 : g_SquelchLost) || rx_active || gCurrentFunction == FUNCTION_TRANSMIT;
+}
+
+/* 10 ms SysTick count plus the elapsed part of the current tick */
+uint32_t c5r_port_ms(void)
+{
+    uint32_t t, v;
+    do {
+        t = SCHEDULER_GetTick10ms();
+        v = SysTick->VAL;
+    } while (t != SCHEDULER_GetTick10ms());
+    return t * 10u + (SysTick->LOAD - v) / ((SysTick->LOAD + 1u) / 10u);
 }
 
 uint16_t c5r_port_rand(void)
@@ -332,15 +408,56 @@ static char *put_u32(char *p, uint32_t v)
     return p;
 }
 
+/* TX tone of a repeater channel: "-", CTCSS "88.5" (Hz), or DCS "D023N"/"D023I" (octal).
+ * Returns the code type, or -1. */
+static int8_t parse_tone(const char *a, uint8_t *code)
+{
+    uint32_t v = 0, i;
+    if (a[0] == '-' && !a[1])
+        return CODE_TYPE_OFF;
+    if (*a == 'D') {
+        for (i = 1; i <= 3; i++) {
+            if (a[i] < '0' || a[i] > '7')
+                return -1;
+            v = v * 8u + (uint32_t)(a[i] - '0');
+        }
+        if ((a[4] != 'N' && a[4] != 'I') || a[5])
+            return -1;
+        for (i = 0; i < 104; i++)
+            if (C5R_DCS(i) == v) {
+                *code = (uint8_t)i;
+                return a[4] == 'N' ? CODE_TYPE_DIGITAL : CODE_TYPE_REVERSE_DIGITAL;
+            }
+        return -1;
+    }
+    a = parse_u32(a, &v);       /* tenths: "88.5" -> 885, "100" -> 1000 */
+    if (!a)
+        return -1;
+    v *= 10u;
+    if (*a == '.' && a[1] >= '0' && a[1] <= '9' && !a[2])
+        v += (uint32_t)(a[1] - '0');
+    else if (*a)
+        return -1;
+    for (i = 0; i < 50; i++)
+        if (CTCSS_Options[i] == v) {
+            *code = (uint8_t)i;
+            return CODE_TYPE_CONTINUOUS_TONE;
+        }
+    return -1;
+}
+
 /* "!RADIO" reports "<rxHz> <txHz> <W|N> <power> <squelch> C<rx code type>/<tx code type> DW<dual watch>";
- * "!RADIO <Hz> <W|N> <power 1-7> <squelch 0-9> [SAVE]"
- * tunes it: simplex, FM, no CTCSS/DCS, dual watch off. SAVE also writes it to EEPROM. */
+ * "!RADIO <Hz> <W|N> <power 1-7> <squelch 0-9> [RPT <txHz> <tone>] [SAVE]"
+ * tunes it: FM, dual watch off, no CTCSS/DCS on receive; simplex, or with RPT a repeater
+ * channel transmitting on txHz with that tone (parse_tone). SAVE also writes it to EEPROM. */
 static void radio_cmd(const char *a)
 {
     VFO_Info_t *v;
     char line[64], *p = line;
     if (*a) {
-        uint32_t hz, pwr, sql;
+        uint32_t hz, txhz, pwr, sql;
+        uint8_t code = 0;
+        int8_t type = CODE_TYPE_OFF;
         char bw;
         a = parse_u32(a, &hz);
         if (!a || *a++ != ' ' || (*a != 'W' && *a != 'N'))
@@ -348,6 +465,18 @@ static void radio_cmd(const char *a)
         bw = *a++;
         if (*a++ != ' ' || !(a = parse_u32(a, &pwr)) || *a++ != ' ' || !(a = parse_u32(a, &sql)))
             goto bad;
+        txhz = hz;
+        if (!strncmp(a, " RPT ", 5)) {
+            char tone[8];
+            uint8_t n = 0;
+            if (!(a = parse_u32(a + 5, &txhz)) || *a++ != ' ')
+                goto bad;
+            while (*a && *a != ' ' && n < sizeof tone - 1)
+                tone[n++] = *a++;
+            tone[n] = 0;
+            if ((type = parse_tone(tone, &code)) < 0 || TX_freq_check(txhz / 10u))
+                goto bad;
+        }
         if (pwr < OUTPUT_POWER_LOW1 || pwr > OUTPUT_POWER_HIGH || sql > 9 || RX_freq_check(hz / 10u) ||
             (*a && strcmp(a, " SAVE")))
             goto bad;
@@ -356,13 +485,18 @@ static void radio_cmd(const char *a)
         gEeprom.RX_VFO = gEeprom.TX_VFO;
         RADIO_SelectVfos();
         v = gTxVfo;
-        v->freq_config_RX.Frequency = v->freq_config_TX.Frequency = hz / 10u;
-        v->freq_config_RX.CodeType = v->freq_config_TX.CodeType = CODE_TYPE_OFF;
+        v->freq_config_RX.Frequency = hz / 10u;
+        v->freq_config_TX.Frequency = txhz / 10u;
+        v->freq_config_RX.CodeType = CODE_TYPE_OFF;
+        v->freq_config_TX.CodeType = (uint8_t)type;
+        v->freq_config_TX.Code = code;
         v->pRX = &v->freq_config_RX;
         v->pTX = &v->freq_config_TX;
         v->FrequencyReverse = false;
-        v->TX_OFFSET_FREQUENCY = 0;
-        v->TX_OFFSET_FREQUENCY_DIRECTION = 0;
+        /* the split as an offset too: channel reloads recompute TX from RX + offset */
+        v->TX_OFFSET_FREQUENCY = txhz > hz ? (txhz - hz) / 10u : (hz - txhz) / 10u;
+        v->TX_OFFSET_FREQUENCY_DIRECTION = txhz == hz ? TX_OFFSET_FREQUENCY_DIRECTION_OFF :
+            txhz > hz ? TX_OFFSET_FREQUENCY_DIRECTION_ADD : TX_OFFSET_FREQUENCY_DIRECTION_SUB;
         v->Modulation = MODULATION_FM;
         v->CHANNEL_BANDWIDTH = bw == 'W' ? BK4819_FILTER_BW_WIDE : BK4819_FILTER_BW_NARROW;
         v->OUTPUT_POWER = (uint8_t)pwr;

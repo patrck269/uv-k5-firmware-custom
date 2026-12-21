@@ -7,10 +7,12 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "ARMCM0.h"
 #include "c5r.h"
 #include "app/chat5r.h"
 #include "app/generic.h"
 #include "audio.h"
+#include "dcs.h"
 #include "driver/bk4819.h"
 #include "driver/bk4819-regs.h"
 #include "driver/keyboard.h"
@@ -29,6 +31,9 @@
  * RX REG_59: 2-byte sync, no preamble field. */
 #define C5R_REG58 0x3F03u
 #define C5R_REG59_RX 0x0000u
+
+uint32_t SCHEDULER_GetTick10ms(void);
+#define C5R_DCS(i) DCS_Options[i]
 
 #define C5R_HOST_WRITE(s, n) UART_Send((s), (n))
 #define C5R_BEEP_MSG() AUDIO_PlayBeep(BEEP_880HZ_60MS_DOUBLE_BEEP)
