@@ -41,6 +41,32 @@
 #include "settings.h"
 #include "version.h"
 
+#if defined(ENABLE_CHAT5R) && !defined(ENABLE_OVERLAY)
+#include "bsp/dp32g030/flash.h"
+
+/* Reset through the bootloader, so a host can update the firmware without the PTT-at-power-on
+ * key combination. The bootloader leaves the flash mask set, and a reset with the mask set
+ * starts the firmware directly; clearing it makes the reset run the bootloader, which enters
+ * flash mode if PTT is held. On the K-plug the radio's serial RX line is also the external
+ * PTT, so the host holds its TX low (a break) to "hold PTT". The wait first gives the host
+ * time to do that; interrupts are off (UART_HandleCommand), so the firmware does not key up
+ * on that PTT meanwhile. Runs from RAM: clearing the mask remaps the low flash. */
+__attribute__((section(".sramtext"), noinline, noreturn, used))
+static void RebootToBootloader(void)
+{
+    for (volatile uint32_t i = 0; i < 2000000u; i++)
+        ;                                                   /* about 0.3 s */
+    FLASH_MASK &= ~FLASH_MASK_LOCK_MASK;
+    FLASH_MASK &= ~FLASH_MASK_SEL_MASK;                     /* selection NONE */
+    FLASH_MASK |= FLASH_MASK_LOCK_BITS_SET;
+    __DSB();
+    SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
+    __DSB();
+    for (;;)
+        ;
+}
+#endif
+
 #if defined(ENABLE_OVERLAY)
     #include "sram-overlay.h"
 #endif
@@ -629,6 +655,12 @@ void UART_HandleCommand(void)
         case 0x05DD: // reset
             #if defined(ENABLE_OVERLAY)
                 overlay_FLASH_RebootToBootloader();
+            #elif defined(ENABLE_CHAT5R)
+            {
+                /* a register call: RAM is out of reach of a flash BL */
+                void (*volatile reboot)(void) = RebootToBootloader;
+                reboot();
+            }
             #else
                 NVIC_SystemReset();
             #endif
