@@ -61,6 +61,12 @@ static uint16_t rxn, rxneed, rx_idle_ms;
 static uint32_t rx_base, last_poll;     /* poll that saw the sync; the poll before this one */
 static int32_t rx_lo, rx_hi;            /* sync instant - rx_base, in 1/3 ms */
 static uint8_t rx_k;                    /* almost-full events since the sync */
+#ifdef ENABLE_C5R_PROBE
+static uint16_t rx_gap;                 /* longest poll interval during this reception, ms */
+static uint16_t clk_back;               /* c5r_port_ms() reads below the previous one */
+static uint8_t rx_rej;                  /* almost-full events left out of the vernier */
+static char *put_u32(char *p, uint32_t v);
+#endif
 /* Repeater mode (spec 4.2): busy = received audio in the last 1 s, not carrier. Audio =
  * squelch open (REG_0C bit 1) and REG_6F read as audio by C5R_AF_ACTIVE (platform header:
  * the BK4829 and BK4819 move it in opposite directions). The hold bridges the gaps in CW IDs
@@ -178,6 +184,20 @@ static void rx_process(void)
         rx_restart();
         /* middle of the interval; unsigned division only (Cortex-M0 size) */
         c5r_rx_ref_ms = rx_base + (uint32_t)(rx_lo + rx_hi + 60000) / 6u - 10000u + C5R_RX_REF_MS;
+#ifdef ENABLE_C5R_PROBE
+        {   /* "!VRN lo+30000 hi+30000 k gap back" (1/3 ms, events, ms, count) */
+            char line[48] = "!VRN ";
+            char *p = line + 5;
+            p = put_u32(p, (uint32_t)(rx_lo + 30000)); *p++ = ' ';
+            p = put_u32(p, (uint32_t)(rx_hi + 30000)); *p++ = ' ';
+            p = put_u32(p, rx_k); *p++ = ' ';
+            p = put_u32(p, rx_gap); *p++ = ' ';
+            p = put_u32(p, clk_back); *p++ = ' ';
+            p = put_u32(p, rx_rej);
+            *p++ = '\r'; *p++ = '\n';
+            C5R_HOST_WRITE(line, (uint16_t)(p - line));
+        }
+#endif
         c5r_link_on_frame(rxbuf + RX_OFS, n);
     }
 }
@@ -192,6 +212,10 @@ void C5R_RF_OnInterrupt(uint16_t irq)
         rx_lo = (int32_t)(last_poll - now) * 3;
         rx_hi = 0;
         rx_k = 0;
+#ifdef ENABLE_C5R_PROBE
+        rx_gap = 0;
+        rx_rej = 0;
+#endif
 #ifdef ENABLE_C5R_STATS
         st_sync++;
 #endif
@@ -214,10 +238,20 @@ void C5R_RF_OnInterrupt(uint16_t irq)
         uint8_t i;
         const int32_t k = ++rx_k * 160;
         const int32_t lo = (int32_t)(last_poll - rx_base) * 3 - k, hi = (int32_t)(now - rx_base) * 3 - k;
-        if (lo > rx_lo)
-            rx_lo = lo;
-        if (hi < rx_hi)
-            rx_hi = hi;
+        /* An event whose interval misses the intersection so far was timed against the wrong
+         * FIFO period (measured: a whole 160/3 ms, which emptied the intersection and put
+         * the stamp about 27 ms early); the sync interrupt's interval comes first and is
+         * always right, so leave such an event out. */
+        if (lo <= rx_hi && hi >= rx_lo) {
+            if (lo > rx_lo)
+                rx_lo = lo;
+            if (hi < rx_hi)
+                rx_hi = hi;
+        }
+#ifdef ENABLE_C5R_PROBE
+        else
+            rx_rej++;
+#endif
         for (i = 0; i < 4; i++) {
             const uint16_t w = R(0x5F);
             if (rxn + 2u <= sizeof(rxbuf)) {
@@ -236,6 +270,13 @@ void C5R_RF_OnInterrupt(uint16_t irq)
 void C5R_RF_Tick10ms(void)
 {
     static uint8_t check;
+#ifdef ENABLE_C5R_PROBE
+    {
+        const uint32_t p = c5r_port_ms();
+        if (rx_active && p - last_poll > rx_gap)
+            rx_gap = (uint16_t)(p - last_poll);
+    }
+#endif
     last_poll = c5r_port_ms();      /* runs right after the interrupt poll of this time slice */
 #ifdef ENABLE_C5R_AFMON
     {   /* diagnostic: "!AF 0C 64 65 67 6F hold" (hex) every 100 ms */
@@ -387,7 +428,18 @@ uint32_t c5r_port_ms(void)
         t = SCHEDULER_GetTick10ms();
         v = SysTick->VAL;
     } while (t != SCHEDULER_GetTick10ms());
+#ifdef ENABLE_C5R_PROBE
+    {
+        static uint32_t prev;
+        const uint32_t ms = t * 10u + (SysTick->LOAD - v) / ((SysTick->LOAD + 1u) / 10u);
+        if ((int32_t)(ms - prev) < 0)
+            clk_back++;
+        prev = ms;
+        return ms;
+    }
+#else
     return t * 10u + (SysTick->LOAD - v) / ((SysTick->LOAD + 1u) / 10u);
+#endif
 }
 
 uint16_t c5r_port_rand(void)
