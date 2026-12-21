@@ -61,12 +61,10 @@ static uint16_t rxn, rxneed, rx_idle_ms;
 static uint32_t rx_base, last_poll;     /* poll that saw the sync; the poll before this one */
 static int32_t rx_lo, rx_hi;            /* sync instant - rx_base, in 1/3 ms */
 static uint8_t rx_k;                    /* almost-full events since the sync */
-/* Repeater mode (spec 4.2): busy = received audio in the last 1 s, not carrier. REG_6F<6:0>
- * falls with received audio level (measured: silent carrier 56-76, tones and voice 8-20, no
- * carrier 16-22 behind a closed squelch), so audio = squelch open (REG_0C bit 1) and REG_6F
- * below AF_QUIET. The hold bridges the gaps in CW IDs and speech (measured: a 12 wpm ID
- * reads clear between letters). */
-#define AF_QUIET 40
+/* Repeater mode (spec 4.2): busy = received audio in the last 1 s, not carrier. Audio =
+ * squelch open (REG_0C bit 1) and REG_6F read as audio by C5R_AF_ACTIVE (platform header:
+ * the BK4829 and BK4819 move it in opposite directions). The hold bridges the gaps in CW IDs
+ * and speech (measured: a 12 wpm ID reads clear between letters). */
 #define AF_HOLD 100                     /* 10 ms ticks: 1 s */
 static uint8_t af_hold;                 /* 10 ms ticks of audio activity left */
 static bool armed, rx_active, muted;
@@ -239,7 +237,32 @@ void C5R_RF_Tick10ms(void)
 {
     static uint8_t check;
     last_poll = c5r_port_ms();      /* runs right after the interrupt poll of this time slice */
-    if ((R(0x0C) & 2u) && (R(0x6F) & 0x7Fu) < AF_QUIET)
+#ifdef ENABLE_C5R_AFMON
+    {   /* diagnostic: "!AF 0C 64 65 67 6F hold" (hex) every 100 ms */
+        static uint8_t mon;
+        if (++mon >= 10) {
+            static const uint8_t regs[5] = {0x0C, 0x64, 0x65, 0x67, 0x6F};
+            static const char hx[] = "0123456789ABCDEF";
+            char line[3 + 5 * 5 + 3 + 2];
+            char *p = line;
+            uint8_t i, n;
+            mon = 0;
+            *p++ = '!'; *p++ = 'A'; *p++ = 'F';
+            for (i = 0; i < 5; i++) {
+                const uint16_t x = R(regs[i]);
+                *p++ = ' ';
+                for (n = 0; n < 4; n++)
+                    *p++ = hx[(x >> (12 - 4 * n)) & 15];
+            }
+            *p++ = ' ';
+            *p++ = hx[(af_hold >> 4) & 15];
+            *p++ = hx[af_hold & 15];
+            *p++ = '\r'; *p++ = '\n';
+            C5R_HOST_WRITE(line, (uint16_t)(p - line));
+        }
+    }
+#endif
+    if ((R(0x0C) & 2u) && C5R_AF_ACTIVE(R(0x6F)))
         af_hold = AF_HOLD;
     else if (af_hold)
         af_hold--;
@@ -375,7 +398,7 @@ uint16_t c5r_port_rand(void)
     return (uint16_t)(s >> 16);
 }
 
-#ifdef ENABLE_C5R_PROBE
+#ifdef ENABLE_C5R_STATS
 static int8_t hexval(char c)
 {
     if (c >= '0' && c <= '9') return (int8_t)(c - '0');

@@ -32,6 +32,10 @@
 #define C5R_REG58 0x3F03u
 #define C5R_REG59_RX 0x0000u
 
+/* Received audio from REG_6F<6:0>, which on the BK4819 rises with audio level (measured
+ * with the squelch open: silent carrier 41-53, tones, beeps and CW 80-88). */
+#define C5R_AF_ACTIVE(r6f) (((r6f) & 0x7Fu) >= 64u)
+
 uint32_t SCHEDULER_GetTick10ms(void);
 #define C5R_DCS(i) DCS_Options[i]
 

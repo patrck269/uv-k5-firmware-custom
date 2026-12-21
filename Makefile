@@ -72,6 +72,8 @@ ENABLE_FEAT_F4HWN_DEBUG         ?= 0
 # ---- CHAT5R (text messaging, see ../spec/PROTOCOL.md) ----
 ENABLE_CHAT5R                   ?= 0
 ENABLE_C5R_PROBE                ?= 0
+ENABLE_C5R_STATS                ?= 0
+ENABLE_C5R_AFMON                ?= 0
 C5R_NO_HUFF_ENC                 ?= 0
 C5R_CALL                        ?= N0CALL
 C5R_SSID                        ?= 5
@@ -526,6 +528,11 @@ ifeq ($(C5R_NO_HUFF_ENC),1)
 endif
 ifeq ($(ENABLE_C5R_PROBE),1)
 	CFLAGS  += -DENABLE_C5R_PROBE -DENABLE_C5R_STATS
+else ifeq ($(ENABLE_C5R_STATS),1)
+	CFLAGS  += -DENABLE_C5R_STATS
+endif
+ifeq ($(ENABLE_C5R_AFMON),1)
+	CFLAGS  += -DENABLE_C5R_AFMON
 endif
 
 LDFLAGS =
