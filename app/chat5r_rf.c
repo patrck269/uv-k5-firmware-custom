@@ -65,6 +65,9 @@ static uint8_t rx_k;                    /* almost-full events since the sync */
 static uint16_t rx_gap;                 /* longest poll interval during this reception, ms */
 static uint16_t clk_back;               /* c5r_port_ms() reads below the previous one */
 static uint8_t rx_rej;                  /* almost-full events left out of the vernier */
+#ifdef C5R_TEMP_SAMPLE
+static uint32_t temp_raw;               /* last MCU temperature sample (platform format) */
+#endif
 static char *put_u32(char *p, uint32_t v);
 #endif
 /* Repeater mode (spec 4.2): busy = received audio in the last 1 s, not carrier. Audio =
@@ -186,7 +189,7 @@ static void rx_process(void)
         c5r_rx_ref_ms = rx_base + (uint32_t)(rx_lo + rx_hi + 60000) / 6u - 10000u + C5R_RX_REF_MS;
 #ifdef ENABLE_C5R_PROBE
         {   /* "!VRN lo+30000 hi+30000 k gap back" (1/3 ms, events, ms, count) */
-            char line[48] = "!VRN ";
+            char line[64] = "!VRN ";
             char *p = line + 5;
             p = put_u32(p, (uint32_t)(rx_lo + 30000)); *p++ = ' ';
             p = put_u32(p, (uint32_t)(rx_hi + 30000)); *p++ = ' ';
@@ -194,6 +197,10 @@ static void rx_process(void)
             p = put_u32(p, rx_gap); *p++ = ' ';
             p = put_u32(p, clk_back); *p++ = ' ';
             p = put_u32(p, rx_rej);
+#ifdef C5R_TEMP_SAMPLE
+            *p++ = ' ';
+            p = put_u32(p, temp_raw);
+#endif
             *p++ = '\r'; *p++ = '\n';
             C5R_HOST_WRITE(line, (uint16_t)(p - line));
         }
@@ -276,6 +283,18 @@ void C5R_RF_Tick10ms(void)
         if (rx_active && p - last_poll > rx_gap)
             rx_gap = (uint16_t)(p - last_poll);
     }
+#ifdef C5R_TEMP_SAMPLE
+    {
+        static uint8_t tsec;
+        if (++tsec >= 100 && !rx_active && gCurrentFunction != FUNCTION_TRANSMIT) {
+            tsec = 0;
+            temp_raw = C5R_TEMP_SAMPLE();
+        }
+    }
+#endif
+#ifdef C5R_PLATFORM_TICK
+    C5R_PLATFORM_TICK(temp_raw);
+#endif
 #endif
     last_poll = c5r_port_ms();      /* runs right after the interrupt poll of this time slice */
 #ifdef ENABLE_C5R_AFMON
