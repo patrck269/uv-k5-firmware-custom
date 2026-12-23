@@ -345,7 +345,9 @@ void C5R_RF_Tick10ms(void)
     }
 }
 
+#ifdef ENABLE_C5R_STATS
 static char *put_u32(char *p, uint32_t v);
+#endif
 
 /* Key the transmitter on the current VFO and send `len` bytes after sync.
  * Returns false when TX is not allowed (TX lock, battery, busy RX lock, ...). */
@@ -479,16 +481,8 @@ static int8_t hexval(char c)
 }
 #endif
 
-static const char *parse_u32(const char *s, uint32_t *v)
-{
-    *v = 0;
-    if (*s < '0' || *s > '9')
-        return 0;
-    while (*s >= '0' && *s <= '9')
-        *v = *v * 10u + (uint32_t)(*s++ - '0');
-    return s;
-}
-
+#ifdef ENABLE_C5R_STATS
+/* decimal digits of v at p (test-build lines; release replies go through c5r_o_*) */
 static char *put_u32(char *p, uint32_t v)
 {
     char t[10];
@@ -501,41 +495,39 @@ static char *put_u32(char *p, uint32_t v)
         *p++ = t[--n];
     return p;
 }
+#endif
 
 /* TX tone of a repeater channel: "-", CTCSS "88.5" (Hz), or DCS "D023N"/"D023I" (octal).
  * Returns the code type, or -1. */
 static int8_t parse_tone(const char *a, uint8_t *code)
 {
-    uint32_t v = 0, i;
+    uint32_t v = 0;
+    uint8_t i, d;
+    int8_t type = CODE_TYPE_CONTINUOUS_TONE;
     if (a[0] == '-' && !a[1])
         return CODE_TYPE_OFF;
-    if (*a == 'D') {
+    if (*a == 'D') {                /* three octal digits, then N or I */
         for (i = 1; i <= 3; i++) {
-            if (a[i] < '0' || a[i] > '7')
+            if ((d = (uint8_t)(a[i] - '0')) > 7)
                 return -1;
-            v = v * 8u + (uint32_t)(a[i] - '0');
+            v = v * 8u + d;
         }
+        type = a[4] == 'N' ? CODE_TYPE_DIGITAL : CODE_TYPE_REVERSE_DIGITAL;
         if ((a[4] != 'N' && a[4] != 'I') || a[5])
             return -1;
-        for (i = 0; i < 104; i++)
-            if (C5R_DCS(i) == v) {
-                *code = (uint8_t)i;
-                return a[4] == 'N' ? CODE_TYPE_DIGITAL : CODE_TYPE_REVERSE_DIGITAL;
-            }
-        return -1;
+    } else {                        /* tenths of Hz: "88.5" -> 885, "100" -> 1000 */
+        if (!(a = c5r_parse_u32(a, &v)))
+            return -1;
+        v *= 10u;
+        if (*a == '.' && (d = (uint8_t)(a[1] - '0')) <= 9 && !a[2])
+            v += d;
+        else if (*a)
+            return -1;
     }
-    a = parse_u32(a, &v);       /* tenths: "88.5" -> 885, "100" -> 1000 */
-    if (!a)
-        return -1;
-    v *= 10u;
-    if (*a == '.' && a[1] >= '0' && a[1] <= '9' && !a[2])
-        v += (uint32_t)(a[1] - '0');
-    else if (*a)
-        return -1;
-    for (i = 0; i < 50; i++)
-        if (CTCSS_Options[i] == v) {
-            *code = (uint8_t)i;
-            return CODE_TYPE_CONTINUOUS_TONE;
+    for (i = 0; i < (type == CODE_TYPE_CONTINUOUS_TONE ? 50u : 104u); i++)
+        if ((type == CODE_TYPE_CONTINUOUS_TONE ? CTCSS_Options[i] : C5R_DCS(i)) == v) {
+            *code = i;
+            return type;
         }
     return -1;
 }
@@ -547,23 +539,22 @@ static int8_t parse_tone(const char *a, uint8_t *code)
 static void radio_cmd(const char *a)
 {
     VFO_Info_t *v;
-    char line[64], *p = line;
     if (*a) {
         uint32_t hz, txhz, pwr, sql;
         uint8_t code = 0;
         int8_t type = CODE_TYPE_OFF;
         char bw;
-        a = parse_u32(a, &hz);
+        a = c5r_parse_u32(a, &hz);
         if (!a || *a++ != ' ' || (*a != 'W' && *a != 'N'))
             goto bad;
         bw = *a++;
-        if (*a++ != ' ' || !(a = parse_u32(a, &pwr)) || *a++ != ' ' || !(a = parse_u32(a, &sql)))
+        if (*a++ != ' ' || !(a = c5r_parse_u32(a, &pwr)) || *a++ != ' ' || !(a = c5r_parse_u32(a, &sql)))
             goto bad;
         txhz = hz;
         if (!strncmp(a, " RPT ", 5)) {
             char tone[8];
             uint8_t n = 0;
-            if (!(a = parse_u32(a + 5, &txhz)) || *a++ != ' ')
+            if (!(a = c5r_parse_u32(a + 5, &txhz)) || *a++ != ' ')
                 goto bad;
             while (*a && *a != ' ' && n < sizeof tone - 1)
                 tone[n++] = *a++;
@@ -606,28 +597,25 @@ static void radio_cmd(const char *a)
         gUpdateStatus = true;
     }
     v = gTxVfo;
-    memcpy(p, "!RADIO ", 7);
-    p = put_u32(p + 7, v->pRX->Frequency * 10u);
-    *p++ = ' ';
-    p = put_u32(p, v->pTX->Frequency * 10u);
-    *p++ = ' ';
-    *p++ = v->CHANNEL_BANDWIDTH == BK4819_FILTER_BW_WIDE ? 'W' : 'N';
-    *p++ = ' ';
-    p = put_u32(p, v->OUTPUT_POWER);
-    *p++ = ' ';
-    p = put_u32(p, gEeprom.SQUELCH_LEVEL);
-    memcpy(p, " C", 2);
-    p = put_u32(p + 2, v->pRX->CodeType);
-    *p++ = '/';
-    p = put_u32(p, v->pTX->CodeType);
-    memcpy(p, " DW", 3);
-    p = put_u32(p + 3, gEeprom.DUAL_WATCH);
-    *p++ = '\r';
-    *p++ = '\n';
-    C5R_HOST_WRITE(line, (uint16_t)(p - line));
+    c5r_o_begin("!RADIO ");
+    c5r_o_num(v->pRX->Frequency * 10u);
+    c5r_o_str(" ");
+    c5r_o_num(v->pTX->Frequency * 10u);
+    c5r_o_str(v->CHANNEL_BANDWIDTH == BK4819_FILTER_BW_WIDE ? " W " : " N ");
+    c5r_o_num(v->OUTPUT_POWER);
+    c5r_o_str(" ");
+    c5r_o_num(gEeprom.SQUELCH_LEVEL);
+    c5r_o_str(" C");
+    c5r_o_num(v->pRX->CodeType);
+    c5r_o_str("/");
+    c5r_o_num(v->pTX->CodeType);
+    c5r_o_str(" DW");
+    c5r_o_num(gEeprom.DUAL_WATCH);
+    c5r_o_end();
     return;
 bad:
-    C5R_HOST_WRITE("!ERR BADCMD\r\n", 13);
+    c5r_o_begin("!ERR BADCMD");
+    c5r_o_end();
 }
 
 #ifdef ENABLE_C5R_STATS

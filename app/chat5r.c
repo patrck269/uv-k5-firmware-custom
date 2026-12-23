@@ -116,9 +116,11 @@ void c5r_port_on_msg(const c5r_hdr_t *h, const char *text)
 
 void c5r_port_on_status(uint8_t st, uint8_t id, c5r_call_t call, uint8_t ssid)
 {
-    gC5R_UiStatus = st == C5R_ST_ACK || st == C5R_ST_PONG ? C5R_UI_ACK
-                  : st == C5R_ST_SENT ? C5R_UI_SENT
-                  : st == C5R_ST_FAIL_BUSY ? C5R_UI_BUSY : C5R_UI_FAIL;
+    /* indexed by C5R_ST_*: ACK, SENT, PONG, FAIL_NOACK, FAIL_BUSY */
+    static const uint8_t UI[6] = {
+        C5R_UI_FAIL, C5R_UI_ACK, C5R_UI_SENT, C5R_UI_ACK, C5R_UI_FAIL, C5R_UI_BUSY
+    };
+    gC5R_UiStatus = UI[st];
     c5r_line_status(st, id, call, ssid);
     if (st == C5R_ST_PONG)              /* one line per answer, so a CQ ping lists everyone */
         inbox_add(call, ssid, C5R_DIR_IN, id, "(pong)");

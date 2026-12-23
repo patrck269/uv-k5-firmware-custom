@@ -75,6 +75,9 @@ ENABLE_C5R_PROBE                ?= 0
 ENABLE_C5R_STATS                ?= 0
 ENABLE_C5R_AFMON                ?= 0
 C5R_NO_HUFF_ENC                 ?= 0
+C5R_NO_TRACE                    ?= 0
+# extra compiler options for the Chat5R sources only (size tuning)
+C5R_CFLAGS                      ?=
 C5R_CALL                        ?= N0CALL
 C5R_SSID                        ?= 5
 CHAT5R_CORE                     ?= ../core
@@ -223,6 +226,8 @@ OBJS += main.o
 ifeq ($(ENABLE_CHAT5R),1)
 	OBJS += app/chat5r.o app/chat5r_rf.o ui/chat5r.o
 	OBJS += $(patsubst %.c,%.o,$(wildcard $(CHAT5R_CORE)/c5r_*.c))
+C5R_OBJS := app/chat5r.o app/chat5r_rf.o ui/chat5r.o $(patsubst %.c,%.o,$(wildcard $(CHAT5R_CORE)/c5r_*.c))
+$(C5R_OBJS): CFLAGS += $(C5R_CFLAGS)
 endif
 
 ifeq ($(OS), Windows_NT) # windows
@@ -525,6 +530,9 @@ ifeq ($(ENABLE_CHAT5R),1)
 endif
 ifeq ($(C5R_NO_HUFF_ENC),1)
 	CFLAGS  += -DC5R_NO_HUFF_ENC
+endif
+ifeq ($(C5R_NO_TRACE),1)
+	CFLAGS  += -DC5R_NO_TRACE
 endif
 ifeq ($(ENABLE_C5R_PROBE),1)
 	CFLAGS  += -DENABLE_C5R_PROBE -DENABLE_C5R_STATS
