@@ -56,6 +56,7 @@ static C5R_Msg_t *inbox_add(c5r_call_t call, uint8_t ssid, uint8_t dir, uint8_t 
     m->ssid = ssid;
     m->dir = dir;
     m->id = id;
+    m->min = c5r_tod_min();
     strncpy(m->text, text, sizeof m->text - 1);
     m->text[sizeof m->text - 1] = 0;
     gC5R_Scroll = 0;
@@ -69,8 +70,15 @@ void C5R_Open(void)
 
 void C5R_Tick10ms(void)
 {
+    static uint16_t shown_min;
+    uint16_t min;
     if (!inited)
         init();
+    min = c5r_tod_min();
+    if (gScreenToDisplay == DISPLAY_CHAT5R && min != shown_min) {
+        shown_min = min;                /* the clock in the header */
+        gUpdateDisplay = true;
+    }
     if (tap_ms < MULTITAP_MS)
         tap_ms += 10;
     if (gC5R_Pending && (tap_ms >= MULTITAP_MS || last_key == 0xFF)) {

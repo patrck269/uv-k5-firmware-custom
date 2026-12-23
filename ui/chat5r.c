@@ -11,10 +11,26 @@
 
 static const char *const STATUS_TEXT[] = { "", "TX..", "ACK", "SENT", "FAIL", "BUSY" };
 
-/* "CALL-s:text" for received, ">CALL-s:text" (or ">CQ:text") for sent. Returns length. */
+/* "HH:MM" of minute of the day m (5 characters, no terminator) */
+static void put_hm(char *o, uint16_t m)
+{
+    o[0] = (char)('0' + m / 600);
+    o[1] = (char)('0' + m / 60 % 10);
+    o[2] = ':';
+    o[3] = (char)('0' + m % 60 / 10);
+    o[4] = (char)('0' + m % 10);
+}
+
+/* "HH:MM CALL-s:text" for received, "HH:MM >CALL-s:text" (or ">CQ:text") for sent, without
+ * the time while the time of day is unknown. Returns length. */
 static uint8_t compose(const C5R_Msg_t *m, char *out)
 {
     uint8_t n = 0;
+    if (m->min != C5R_TOD_NONE) {
+        put_hm(out, m->min);
+        out[5] = ' ';
+        n = 6;
+    }
     if (m->dir == C5R_DIR_OUT)
         out[n++] = '>';
     if (c5r_call_eq(m->call, C5R_CALL_CQ)) {
@@ -31,8 +47,9 @@ static uint8_t compose(const C5R_Msg_t *m, char *out)
 void UI_DisplayChat5R(void)
 {
     char line[COLS + 2];
-    char full[1 + C5R_ADDR_MAX + 1 + 101];   /* ">NAME-ssid:" + text */
+    char full[6 + 1 + C5R_ADDR_MAX + 1 + 101];   /* "HH:MM >NAME-ssid:" + text */
     uint8_t i, n, total = 0, first, row = 0, r;
+    const uint16_t now = c5r_tod_min();
 
     memset(gFrameBuffer, 0, sizeof(gFrameBuffer));
 
@@ -48,6 +65,11 @@ void UI_DisplayChat5R(void)
     line[n] = 0;
     GUI_DisplaySmallest(line, 0, 1, false, true);
     GUI_DisplaySmallest(STATUS_TEXT[gC5R_UiStatus], 108, 1, false, true);
+    if (now != C5R_TOD_NONE) {          /* clock, left of the status */
+        put_hm(line, now);
+        line[5] = 0;
+        GUI_DisplaySmallest(line, 84, 1, false, true);
+    }
     UI_DrawLineBuffer(gFrameBuffer, 0, 7, 127, 7, true);
 
     /* message rows, newest at the bottom, scrolled back by gC5R_Scroll */

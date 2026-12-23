@@ -33,6 +33,7 @@ enum { C5R_UI_IDLE = 0, C5R_UI_SENDING, C5R_UI_ACK, C5R_UI_SENT, C5R_UI_FAIL, C5
 typedef struct {
     c5r_call_t call;      /* peer (sender for IN, destination for OUT; CQ for broadcast) */
     uint8_t ssid, dir, id;
+    uint16_t min;         /* minute of the day it arrived or was sent, or C5R_TOD_NONE */
     char text[101];
 } C5R_Msg_t;
 
