@@ -75,8 +75,7 @@ const char *VfoStateStr[] = {
        [VFO_STATE_BAT_LOW]="BAT LOW",
        [VFO_STATE_TX_DISABLE]="TX DISABLE",
        [VFO_STATE_TIMEOUT]="TIMEOUT",
-       [VFO_STATE_ALARM]="ALARM",
-       [VFO_STATE_VOLTAGE_HIGH]="VOLT HIGH"
+       [VFO_STATE_ALARM]="ALARM"
 };
 
 // ***************************************************************************
